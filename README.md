@@ -21,6 +21,8 @@ deps: [
 - `compact` makes one file from several whose transactions follow each other.
 - `file_name`, `parse_name` and `hex` handle names as Litestream writes them.
 
+`apply` writes pages before it checks the checksum, so after an error the database may be partly changed. Apply to a copy, or discard the database when it fails.
+
 Files are written without whole-database checksums, as Litestream writes them. Files from before Litestream 0.5.1 use another page format and are refused.
 
 ```bash

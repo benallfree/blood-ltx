@@ -187,6 +187,7 @@ priv fn write_run(out: std.os.Fd, at: u64, data: [u8]) needs { std.sys.Fs } fail
 }
 
 /// Applies the LTX file at `path` to the database image open as `out` and checks its checksum.
+/// Pages are written before the checksum is checked, so after an error `out` may be partly changed.
 pub fn apply(path: str, out: std.os.Fd) -> Header needs { std.sys.Fs } fails { std.sys.IoError, Failed } {
     let fd = std.sys.Fs.open(path, .Read)?
     defer std.sys.Fs.close_quiet(move fd)
