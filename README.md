@@ -3,7 +3,16 @@
 LTX v3 files, the format Litestream 0.5 keeps database changes in, for Blood 0.0.25: writing, reading, checking, merging and applying them to a database.
 
 ```blood
-Dep { name: "ltx", source: .Git { url: "https://github.com/benallfree/blood-ltx.git", rev: "COMMIT" }, caps: [.Fs] }
+deps: [
+    Dep {
+        name: "ltx"
+        source: .Git {
+            url: "https://github.com/benallfree/blood-ltx.git"
+            rev: "COMMIT"
+        }
+        caps: [.Fs]
+    }
+]
 ```
 
 - `Encoder` writes a file page by page, in ascending order.
