@@ -49,4 +49,4 @@ blood test
 
 ## License
 
-[MIT](LICENSE). `crc64.blood` and `ltx.blood` began in [blood-litestream](https://github.com/bloodhq/litestream), `files.blood` and its tests in a Blood port of [PocketOne](https://github.com/pocketonehq/pocketone). The layout follows github.com/superfly/ltx v0.5.3; no code was copied from it. Three of the test files were made with that library.
+[MIT](LICENSE). `crc64.blood` and `ltx.blood` began in [litestream](https://github.com/bloodhq/litestream), `files.blood` and its tests in a Blood port of [PocketOne](https://github.com/pocketonehq/pocketone). The layout follows github.com/superfly/ltx v0.5.3; no code was copied from it. Three of the test files were made with that library.
