@@ -181,6 +181,11 @@ pub fn read_file_sum(path: str) -> u64 needs { std.sys.Fs } fails { std.sys.IoEr
     std.bytes.load_u64_be(b, 0)
 }
 
+priv fn write_run(out: std.os.Fd, at: u64, data: [u8]) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let done: u64 = 0
+    while done < data.len() { done += std.sys.Fs.write_at(out, at + done, data[done..data.len()])? }
+}
+
 /// Applies the LTX file at `path` to the database image open as `out` and checks its checksum.
 pub fn apply(path: str, out: std.os.Fd) -> Header needs { std.sys.Fs } fails { std.sys.IoError, Failed } {
     let fd = std.sys.Fs.open(path, .Read)?
@@ -194,6 +199,9 @@ pub fn apply(path: str, out: std.os.Fd) -> Header needs { std.sys.Fs } fails { s
     let limit = lz4.compress_bound(h.page_size)
     let at: u64 = LTX_HEADER
     let last: u64 = 0
+    // Pages that follow each other are written together; `next` is the page after them.
+    let run = std.bytes.Bytes.new()
+    let next: u64 = 0
     loop {
         let p = w.need(fd, at, LTX_PAGE_HEADER, path)?
         let pgno = std.bytes.load_u32_be(w.buf, p).to_u64()
@@ -211,9 +219,15 @@ pub fn apply(path: str, out: std.os.Fd) -> Header needs { std.sys.Fs } fails { s
         }
         if got != h.page_size { fail Failed { message: "$path: page $pgno has the wrong length" } }
         crc = crc64(crc64(crc, w.buf.view_range(d, d + 10)), page)
-        let _ = std.sys.Fs.write_at(out, (pgno - 1) * h.page_size, page)?
+        if run.len() > 0 && (pgno != next || run.len() >= FILE_BUFFER) {
+            write_run(out, (next - 1) * h.page_size - run.len(), run)?
+            run.clear()
+        }
+        run.push_bytes(page)
+        next = pgno + 1
         at += 10 + n
     }
+    if run.len() > 0 { write_run(out, (next - 1) * h.page_size - run.len(), run)? }
     if size < at + LTX_TRAILER + LTX_PAGE_HEADER { fail Failed { message: "$path: file is cut short" } }
     while at < size - 8 {
         let n = std.num.min(size - 8 - at, FILE_BUFFER)

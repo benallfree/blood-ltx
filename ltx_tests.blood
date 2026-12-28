@@ -30,3 +30,29 @@ test "an encoded file applies to the same pages, and a damaged one is refused" {
         assert damaged.is_none()
     }
 }
+
+test "pages with gaps, and more than one write of them, land in their places" {
+    provide { std.sys.Host } {
+        let temp = std.test.TempDir.with_prefix("ltx")?
+        defer std.test.TempDir.close_quiet(move temp)
+        let path = "${temp.path()}/a.ltx"
+        // 2.4 MB of pages: 1 to 300, then every third one, then the last ten.
+        let wanted: Vec<u64> = [p for p in 1u64..601 if p <= 300 || p % 3 == 0 || p > 590]
+        let fd = std.sys.Fs.open(path, .ReadWriteCreateTrunc)?
+        defer std.sys.Fs.close_quiet(move fd)
+        let e = Encoder.new(Header { page_size: 4096, commit: 600, min_txid: 1, max_txid: 1, time_ms: 1 })
+        for p in wanted { e.page(fd, p, Vec.filled(4096, (p & 255).to_u8()))? }
+        let _ = e.finish(fd)?
+        let out = "${temp.path()}/a.db"
+        std.sys.Fs.write(out, Vec.filled(600 * 4096, 7u8))?
+        let db = std.sys.Fs.open(out, .ReadWrite)?
+        defer std.sys.Fs.close_quiet(move db)
+        let _ = apply(path, db)?
+        let got = std.sys.Fs.read(out)?
+        assert got.len() == 600 * 4096
+        for p in 1u64..601 {
+            let want = if wanted.contains(p) { (p & 255).to_u8() } else { 7 }
+            assert got[(p - 1) * 4096] == want && got[p * 4096 - 1] == want
+        }
+    }
+}
