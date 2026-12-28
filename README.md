@@ -2,18 +2,36 @@
 
 LTX v3 files, the format Litestream 0.5 keeps database changes in, for Blood 0.0.25: writing, reading, checking, merging and applying them to a database.
 
+## Install
+
+### Command line
+
+```bash
+blood pkg add github:benallfree/blood-ltx@v0.1.0 --name ltx --caps Fs
+```
+
+This adds the package to `package.blood` and records the exact commit in `package.lock`.
+
+### By hand
+
+Add this to `package.blood`:
+
 ```blood
 deps: [
     Dep {
         name: "ltx"
         source: .Git {
             url: "https://github.com/benallfree/blood-ltx.git"
-            rev: "COMMIT"
+            tag: "v0.1.0"
         }
         caps: [.Fs]
     }
 ]
 ```
+
+Then run `blood pkg lock`.
+
+## Use
 
 - `Encoder` writes a file page by page, in ascending order.
 - `apply` writes a file's pages into a database and checks the file's checksum.
