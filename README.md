@@ -7,7 +7,7 @@ LTX v3 files, the format Litestream 0.5 keeps database changes in, for Blood 0.0
 ### Command line
 
 ```bash
-blood pkg add github:benallfree/blood-ltx@v0.1.0 --name ltx --caps Fs
+blood pkg add github:bloodhq/ltx@v0.1.0 --caps Fs
 ```
 
 This adds the package to `package.blood` and records the exact commit in `package.lock`.
@@ -21,7 +21,7 @@ deps: [
     Dep {
         name: "ltx"
         source: .Git {
-            url: "https://github.com/benallfree/blood-ltx.git"
+            url: "https://github.com/bloodhq/ltx.git"
             tag: "v0.1.0"
         }
         caps: [.Fs]
@@ -49,4 +49,4 @@ blood test
 
 ## License
 
-[MIT](LICENSE). `crc64.blood` and `ltx.blood` began in [blood-litestream](https://github.com/benallfree/blood-litestream), `files.blood` and its tests in a Blood port of [PocketOne](https://github.com/pocketonehq/pocketone). The layout follows github.com/superfly/ltx v0.5.3; no code was copied from it. Three of the test files were made with that library.
+[MIT](LICENSE). `crc64.blood` and `ltx.blood` began in [blood-litestream](https://github.com/bloodhq/litestream), `files.blood` and its tests in a Blood port of [PocketOne](https://github.com/pocketonehq/pocketone). The layout follows github.com/superfly/ltx v0.5.3; no code was copied from it. Three of the test files were made with that library.
