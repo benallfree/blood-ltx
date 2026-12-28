@@ -84,8 +84,14 @@ test "files are compacted and applied to a database" {
         let (g, wanted) = pages_of(made(BOTH))?
         assert h == b.header && b.header == g.header && all.len() == 4
         for n in wanted.keys_view() { assert all.get(n)? == wanted.get(n)? }
-        assert (try { let _ = compact(["$dir/2", "$dir/1"], "$dir/no")? } catch { Failed { .. } => { std.sys.Fs.write("$dir/refused", [])? }, std.sys.IoError { .. } => {} }) == ()
-        assert std.sys.Fs.exists("$dir/refused")?
+        let refused = try {
+            let _ = compact(["$dir/2", "$dir/1"], "$dir/no")?
+            false
+        } catch {
+            Failed { .. } => true,
+            std.sys.IoError { .. } => false,
+        }
+        assert refused
         let f = std.sys.Fs.open("$dir/db", .ReadWriteCreateTrunc)?
         defer { std.sys.close_quiet(move f) }
         let _ = apply("$dir/1", f)?
