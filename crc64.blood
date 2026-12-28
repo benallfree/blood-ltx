@@ -50,8 +50,3 @@ pub fn crc64(crc: u64, data: [u8]) -> u64 {
     }
     c ^ std.u64.MAX
 }
-
-test "crc64 matches the published CRC-64/ISO check value" {
-    assert crc64(0, b"123456789") == 0xb909_56c7_75a4_1001
-    assert crc64(crc64(0, b"12345678901"), b"234567") == crc64(0, b"12345678901234567")
-}

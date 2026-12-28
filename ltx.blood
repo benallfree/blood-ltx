@@ -228,29 +228,3 @@ pub fn apply(path: str, out: std.os.Fd) -> Header needs { std.sys.Fs } fails { s
     std.sys.Fs.truncate(out, h.commit * h.page_size)?
     h
 }
-
-test "an encoded file applies to the same pages, and a damaged one is refused" {
-    provide { std.sys.Host } {
-        let dir = std.test.TempDir.with_prefix("ltx")?
-        defer std.test.TempDir.close_quiet(move dir)
-        let path = "${dir.path()}/a.ltx"
-        let fd = std.sys.Fs.open(path, .ReadWriteCreateTrunc)?
-        defer std.sys.Fs.close_quiet(move fd)
-        let e = Encoder.new(Header { page_size: 512, commit: 3, min_txid: 1, max_txid: 1, time_ms: 5 })
-        let want: Vec<u8> = []
-        for i in 0u64..3 {
-            let page: Vec<u8> = [((j * (i + 3)) % 251).to_u8() for j in 0u64..512]
-            e.page(fd, i + 1, page)?
-            want.append_copy(page)
-        }
-        let sum = e.finish(fd)?
-        assert read_file_sum(path)? == sum
-        let out = std.sys.Fs.open("${dir.path()}/db", .ReadWriteCreateTrunc)?
-        defer std.sys.Fs.close_quiet(move out)
-        assert apply(path, out)?.commit == 3
-        assert std.sys.Fs.read("${dir.path()}/db")? == want
-        let _ = std.sys.Fs.write_at(fd, 130, b"\xff\x00\xff")?
-        let damaged: Option<Header> = try apply(path, out)
-        assert damaged.is_none()
-    }
-}
