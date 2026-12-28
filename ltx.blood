@@ -1,0 +1,256 @@
+/// LTX v3 files: the format Litestream 0.5 stores database changes in.
+/// The layout follows github.com/superfly/ltx v0.5.3; no code was copied from it.
+namespace ltx
+
+pub const LTX_HEADER: u64 = 100
+const LTX_PAGE_HEADER: u64 = 6
+const LTX_TRAILER: u64 = 16
+/// Header flag: the file carries no whole-database checksums, as Litestream writes it.
+const LTX_NO_CHECKSUM: u32 = 2
+/// Page flag: a compressed size follows the page header and the data is one LZ4 block.
+const LTX_SIZED: u16 = 1
+priv const FILE_BUFFER: u64 = 1_048_576
+/// Page holding SQLite's lock bytes, at this offset; it is never stored.
+pub const LOCK_BYTES: u64 = 0x4000_0000
+
+/// A failure with a message for the user.
+@derive(Eq, Show)
+pub struct Failed {
+    pub message: str
+}
+
+pub fn lock_page(page_size: u64) -> u64 { LOCK_BYTES / page_size + 1 }
+
+/// The fixed fields at the start of an LTX file.
+@derive(Copy, Eq, Show)
+pub struct Header {
+    pub page_size: u64
+    /// Database size in pages after the file is applied.
+    pub commit: u64
+    pub min_txid: u64
+    pub max_txid: u64
+    /// Milliseconds since 1970.
+    pub time_ms: i64
+    pub wal_offset: u64 = 0
+    pub wal_size: u64 = 0
+    pub salt1: u32 = 0
+    pub salt2: u32 = 0
+}
+
+pub fn Header.encode(h: Header) -> std.bytes.Bytes {
+    let b = std.bytes.Bytes.with_capacity(LTX_HEADER)
+    b.push_bytes(b"LTX1")
+    b.push_u32_be(LTX_NO_CHECKSUM)
+    b.push_u32_be(h.page_size.to_u32())
+    b.push_u32_be(h.commit.to_u32())
+    b.push_u64_be(h.min_txid)
+    b.push_u64_be(h.max_txid)
+    b.push_u64_be(h.time_ms.to_u64())
+    b.push_u64_be(0)
+    b.push_u64_be(h.wal_offset)
+    b.push_u64_be(h.wal_size)
+    b.push_u32_be(h.salt1)
+    b.push_u32_be(h.salt2)
+    b.resize(LTX_HEADER, 0)
+    b
+}
+
+pub fn Header.decode(b: [u8], name: str) -> Header fails { Failed } {
+    if b.len() < LTX_HEADER || !b[0..4].eq(b"LTX1") { fail Failed { message: "$name: not an LTX file" } }
+    let h = Header {
+        page_size: std.bytes.load_u32_be(b, 8).to_u64(),
+        commit: std.bytes.load_u32_be(b, 12).to_u64(),
+        min_txid: std.bytes.load_u64_be(b, 16),
+        max_txid: std.bytes.load_u64_be(b, 24),
+        time_ms: std.bytes.load_u64_be(b, 32).to_i64(),
+        wal_offset: std.bytes.load_u64_be(b, 48),
+        wal_size: std.bytes.load_u64_be(b, 56),
+        salt1: std.bytes.load_u32_be(b, 64),
+        salt2: std.bytes.load_u32_be(b, 68),
+    }
+    let p = h.page_size
+    if p < 512 || p > 65_536 || (p & (p - 1)) != 0 || h.min_txid == 0 || h.max_txid < h.min_txid {
+        fail Failed { message: "$name: bad LTX header" }
+    }
+    h
+}
+
+priv fn push_uvarint(mut b: std.bytes.Bytes, v: u64) {
+    let x: u64 = v
+    while x >= 128 {
+        b.push_byte(((x & 127) | 128).to_u8())
+        x = x >> 7
+    }
+    b.push_byte(x.to_u8())
+}
+
+@derive(Copy)
+priv struct IndexEntry { pgno: u64, offset: u64, size: u64 }
+
+/// Writes one LTX file, page by page in ascending order. The caller owns the descriptor.
+pub struct Encoder {
+    priv crc: u64
+    priv page_size: u64
+    /// Bytes already handed to the file.
+    priv flushed: u64
+    priv out: std.bytes.Bytes
+    priv packed: Vec<u8>
+    priv index: Vec<IndexEntry>
+    priv scratch: lz4.CompressScratch
+}
+
+pub fn Encoder.new(h: Header) -> Encoder {
+    let head = h.encode()
+    let crc = crc64(0, head)
+    Encoder {
+        crc, page_size: h.page_size, flushed: 0, out: move head, index: [],
+        packed: Vec.filled(lz4.compress_bound(h.page_size), 0u8),
+        scratch: lz4.CompressScratch.new(),
+    }
+}
+
+priv fn Encoder.flush(mut e: Encoder, fd: std.os.Fd) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.write_all(fd, e.out)?
+    e.flushed += e.out.len()
+    e.out.clear()
+}
+
+pub fn Encoder.page(mut e: Encoder, fd: std.os.Fd, pgno: u64, data: [u8]) needs { std.sys.Fs } fails { std.sys.IoError, Failed } {
+    let n = lz4.compress_block_slice(data, mut e.packed, mut e.scratch) catch {
+        _ => fail Failed { message: "could not compress page $pgno" }
+    }
+    let at = e.out.len()
+    e.index.push(IndexEntry { pgno, offset: e.flushed + at, size: n + LTX_PAGE_HEADER + 4 })
+    e.out.push_u32_be(pgno.to_u32())
+    e.out.push_u16_be(LTX_SIZED)
+    e.out.push_u32_be(n.to_u32())
+    e.crc = crc64(crc64(e.crc, e.out.view_range(at, at + 10)), data)
+    e.out.push_bytes(e.packed.view_of()[0..n])
+    if e.out.len() >= FILE_BUFFER { e.flush(fd)? }
+}
+
+/// Writes the end marker, page index and trailer; returns the file's checksum.
+pub fn Encoder.finish(mut e: Encoder, fd: std.os.Fd) -> u64 needs { std.sys.Fs } fails { std.sys.IoError } {
+    let tail = std.bytes.Bytes.with_capacity(e.index.len() * 8 + 64)
+    tail.resize(LTX_PAGE_HEADER, 0)
+    for x in e.index {
+        push_uvarint(mut tail, x.pgno)
+        push_uvarint(mut tail, x.offset)
+        push_uvarint(mut tail, x.size)
+    }
+    push_uvarint(mut tail, 0)
+    let index_size = tail.len() - LTX_PAGE_HEADER
+    tail.push_u64_be(index_size)
+    tail.push_u64_be(0)
+    let sum = crc64(e.crc, tail) | 0x8000_0000_0000_0000
+    tail.push_u64_be(sum)
+    e.out.push_bytes(tail)
+    e.flush(fd)?
+    sum
+}
+
+/// Buffered positional reads over an open file.
+priv struct Window { at: u64, buf: std.bytes.Bytes }
+
+/// Makes `len` bytes at `at` available and returns their start in the buffer.
+priv fn Window.need(mut w: Window, fd: std.os.Fd, at: u64, len: u64, name: str) -> u64 needs { std.sys.Fs } fails { std.sys.IoError, Failed } {
+    if at < w.at || at + len > w.at + w.buf.len() {
+        w.buf.clear()
+        w.at = at
+        let _ = std.sys.Fs.read_at(fd, at, std.num.max(len, FILE_BUFFER), mut w.buf)?
+        if w.buf.len() < len { fail Failed { message: "$name: file is cut short" } }
+    }
+    at - w.at
+}
+
+pub fn read_header(fd: std.os.Fd, name: str) -> Header needs { std.sys.Fs } fails { std.sys.IoError, Failed } {
+    let b = std.bytes.Bytes.with_capacity(LTX_HEADER)
+    let _ = std.sys.Fs.read_at(fd, 0, LTX_HEADER, mut b)?
+    Header.decode(b, name)?
+}
+
+/// The checksum stored in the last eight bytes of an LTX file.
+pub fn read_file_sum(path: str) -> u64 needs { std.sys.Fs } fails { std.sys.IoError, Failed } {
+    let fd = std.sys.Fs.open(path, .Read)?
+    defer std.sys.Fs.close_quiet(move fd)
+    let size = std.sys.Fs.stat_fd(fd)?.len
+    if size < LTX_HEADER + LTX_TRAILER { fail Failed { message: "$path: file is cut short" } }
+    let b = std.bytes.Bytes.new()
+    let _ = std.sys.Fs.read_at(fd, size - 8, 8, mut b)?
+    if b.len() != 8 { fail Failed { message: "$path: file is cut short" } }
+    std.bytes.load_u64_be(b, 0)
+}
+
+/// Applies the LTX file at `path` to the database image open as `out` and checks its checksum.
+pub fn apply(path: str, out: std.os.Fd) -> Header needs { std.sys.Fs } fails { std.sys.IoError, Failed } {
+    let fd = std.sys.Fs.open(path, .Read)?
+    defer std.sys.Fs.close_quiet(move fd)
+    let size = std.sys.Fs.stat_fd(fd)?.len
+    let w = Window { at: 0, buf: std.bytes.Bytes.new() }
+    let s = w.need(fd, 0, LTX_HEADER, path)?
+    let h = Header.decode(w.buf.view_range(s, s + LTX_HEADER), path)?
+    let crc = crc64(0, w.buf.view_range(s, s + LTX_HEADER))
+    let page: Vec<u8> = Vec.filled(h.page_size, 0u8)
+    let limit = lz4.compress_bound(h.page_size)
+    let at: u64 = LTX_HEADER
+    let last: u64 = 0
+    loop {
+        let p = w.need(fd, at, LTX_PAGE_HEADER, path)?
+        let pgno = std.bytes.load_u32_be(w.buf, p).to_u64()
+        let flags = std.bytes.load_u16_be(w.buf, p + 4)
+        if pgno == 0 { break }
+        if flags != LTX_SIZED { fail Failed { message: "$path: page $pgno uses an older LTX page format, which is not supported" } }
+        if pgno <= last || pgno > h.commit { fail Failed { message: "$path: page $pgno is out of order" } }
+        last = pgno
+        let q = w.need(fd, at, 10, path)?
+        let n = std.bytes.load_u32_be(w.buf, q + 6).to_u64()
+        if n > limit { fail Failed { message: "$path: page $pgno has a bad size" } }
+        let d = w.need(fd, at, 10 + n, path)?
+        let got = lz4.decompress_block_slice(w.buf.view_range(d + 10, d + 10 + n), mut page) catch {
+            _ => fail Failed { message: "$path: page $pgno does not decompress" }
+        }
+        if got != h.page_size { fail Failed { message: "$path: page $pgno has the wrong length" } }
+        crc = crc64(crc64(crc, w.buf.view_range(d, d + 10)), page)
+        let _ = std.sys.Fs.write_at(out, (pgno - 1) * h.page_size, page)?
+        at += 10 + n
+    }
+    if size < at + LTX_TRAILER + LTX_PAGE_HEADER { fail Failed { message: "$path: file is cut short" } }
+    while at < size - 8 {
+        let n = std.num.min(size - 8 - at, FILE_BUFFER)
+        let p = w.need(fd, at, n, path)?
+        crc = crc64(crc, w.buf.view_range(p, p + n))
+        at += n
+    }
+    let p = w.need(fd, at, 8, path)?
+    if std.bytes.load_u64_be(w.buf, p) != (crc | 0x8000_0000_0000_0000) {
+        fail Failed { message: "$path: checksum does not match, the file is damaged" }
+    }
+    std.sys.Fs.truncate(out, h.commit * h.page_size)?
+    h
+}
+
+test "an encoded file applies to the same pages, and a damaged one is refused" {
+    provide { std.sys.Host } {
+        let dir = std.test.TempDir.with_prefix("ltx")?
+        defer std.test.TempDir.close_quiet(move dir)
+        let path = "${dir.path()}/a.ltx"
+        let fd = std.sys.Fs.open(path, .ReadWriteCreateTrunc)?
+        defer std.sys.Fs.close_quiet(move fd)
+        let e = Encoder.new(Header { page_size: 512, commit: 3, min_txid: 1, max_txid: 1, time_ms: 5 })
+        let want: Vec<u8> = []
+        for i in 0u64..3 {
+            let page: Vec<u8> = [((j * (i + 3)) % 251).to_u8() for j in 0u64..512]
+            e.page(fd, i + 1, page)?
+            want.append_copy(page)
+        }
+        let sum = e.finish(fd)?
+        assert read_file_sum(path)? == sum
+        let out = std.sys.Fs.open("${dir.path()}/db", .ReadWriteCreateTrunc)?
+        defer std.sys.Fs.close_quiet(move out)
+        assert apply(path, out)?.commit == 3
+        assert std.sys.Fs.read("${dir.path()}/db")? == want
+        let _ = std.sys.Fs.write_at(fd, 130, b"\xff\x00\xff")?
+        let damaged: Option<Header> = try apply(path, out)
+        assert damaged.is_none()
+    }
+}

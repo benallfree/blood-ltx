@@ -1,0 +1,146 @@
+namespace ltx
+
+// File names as Litestream lists them, pages of a file in any order, a check of a whole file
+// without a database, and several files made into one.
+
+fn bad(message: str) -> Failed { Failed { message: message.clone() } }
+
+/// The name of the file with these transactions.
+pub fn file_name(min: u64, max: u64) -> str { "${hex(min)}-${hex(max)}.ltx" }
+
+/// A transaction's number as it's written: 16 hexadecimal digits.
+pub fn hex(n: u64) -> str {
+    let b: Vec<u8> = []
+    b.push_u64_be(n)
+    std.enc.hex_str(b)
+}
+
+/// The first and the last transaction in a file, from its name.
+pub fn parse_name(name: str) -> Option<(u64, u64)> {
+    if name.len() != 37 || !name.ends_with(".ltx") || name.byte(16) != '-' { return .None }
+    for i in 0..33 {
+        let c = name.byte(i)
+        if i != 16 && !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) { return .None }
+    }
+    .Some((std.num.parse_u64_radix(name[0..16].clone(), 16) ?? return .None, std.num.parse_u64_radix(name[17..33].clone(), 16) ?? return .None))
+}
+
+/// Writes several files, whose transactions follow each other, as one. The latest image of each page counts, and pages
+/// behind the end of the database are left out. The files are the oldest first.
+pub fn compact(from: Vec<str>, into: str) -> Header needs { std.sys.Fs } fails { Failed, std.sys.IoError } {
+    let maps: Vec<std.ReadMap> = Vec.new_linear<std.ReadMap>()
+    defer { maps.drain_with({ move m => { let _ = try m.close() } }) }
+    compact_maps(from, into, mut maps)?
+}
+
+priv fn compact_maps(from: Vec<str>, into: str, mut maps: Vec<std.ReadMap>) -> Header needs { std.sys.Fs } fails { Failed, std.sys.IoError } {
+    let heads: Vec<Header> = []
+    // Which file has the latest image of a page, and where.
+    let latest: Map<u64, (u64, Spot)> = Map.new()
+    for i in 0..from.len() {
+        maps.push_linear(std.sys.Fs.mmap_ro_os(std.path.OsPath.from_str(from[i]))?)
+        let r = check(maps[i].view_of())?
+        if i > 0 && (r.header.page_size != heads[0].page_size || r.header.min_txid > heads[i - 1].max_txid + 1 || r.header.max_txid <= heads[i - 1].max_txid) { fail bad("${from[i]} doesn't follow the file before it") }
+        for s in r.spots { latest.insert(s.number, (i, s)) }
+        heads.push(r.header)
+    }
+    if heads.len() == 0 { fail bad("there are no files") }
+    let last = heads[heads.len() - 1]
+    let h = Header { page_size: last.page_size, commit: last.commit, min_txid: heads[0].min_txid, max_txid: last.max_txid, time_ms: last.time_ms }
+    let numbers: Vec<u64> = []
+    for n in latest.keys_view() { if n <= last.commit { numbers.push(n) } }
+    numbers.sort()
+    let f = std.sys.Fs.open(into, .Truncate)?
+    defer { std.sys.close_quiet(move f) }
+    let w = Encoder.new(h)
+    let page: Vec<u8> = Vec.filled<u8>(h.page_size, 0)
+    for n in numbers {
+        let .Some((i, s)) = latest.lookup(n) else { continue }
+        unpack(maps[i].view_of(), s, mut page)?
+        w.page(f, n, page)?
+    }
+    let _ = w.finish(f)?
+    std.sys.Fs.sync(f, .Stable)?
+    h
+}
+
+// ---- Reading ---------------------------------------------------------------------------------
+
+/// Where a page is in its file.
+@derive(Copy)
+pub struct Spot { pub number: u64, pub at: u64, pub size: u64 }
+
+/// A file that was read and whose checksum is right.
+pub struct Read { pub header: Header, pub spots: Vec<Spot> }
+
+/// Finds the pages of a file, without looking at them. [[read_all]] also proves the checksum.
+priv fn read_index(b: [u8]) -> Read fails { Failed } {
+    let h = Header.decode(b, "the file")?
+    let short = bad("the file is cut off")
+    if b.len < LTX_HEADER + LTX_PAGE_HEADER + 9 + LTX_TRAILER { fail short }
+    let end = b.len - LTX_TRAILER - 8
+    let size = std.bytes.load_u64_be(b, end)
+    if size == 0 || size > end - LTX_HEADER - LTX_PAGE_HEADER { fail short }
+    let at = end - size
+    for i in at - LTX_PAGE_HEADER..at { if b[i] != 0 { fail short } }
+    let spots: Vec<Spot> = []
+    let next = LTX_HEADER
+    let lock = lock_page(h.page_size)
+    loop {
+        let number = varint(b, mut at, end)?
+        if number == 0 { break }
+        let from = varint(b, mut at, end)?
+        let len = varint(b, mut at, end)?
+        let last = if spots.len() > 0 { spots[spots.len() - 1].number } else { 0 }
+        if number > h.commit || number <= last || number == lock || from != next || len <= LTX_PAGE_HEADER || len > end - size - LTX_PAGE_HEADER - from { fail bad("the index of the pages is wrong") }
+        next += len
+        spots.push(Spot { number, at: from, size: len })
+    }
+    if at != end || next != end - size - LTX_PAGE_HEADER { fail bad("the index of the pages is wrong") }
+    if h.min_txid == 1 && spots.len() != h.commit - (if h.commit >= lock { 1 } else { 0 }) { fail bad("the snapshot misses pages") }
+    Read { header: h, spots }
+}
+
+priv fn varint(b: [u8], mut at: u64, end: u64) -> u64 fails { Failed } {
+    let out: u64 = 0
+    let shift: u64 = 0
+    while at < end && shift < 63 {
+        let c = b[at]
+        at += 1
+        out = out | ((c & 127).to_u64() << shift)
+        if c < 128 { return out }
+        shift += 7
+    }
+    fail bad("the index of the pages is wrong")
+}
+
+/// Unpacks a page into `into`, which is as long as a page.
+pub fn unpack(b: [u8], s: Spot, mut into: Vec<u8>) fails { Failed } {
+    let wrong = bad("page ${s.number} is damaged")
+    if s.size < 10 || std.bytes.load_u32_be(b, s.at).to_u64() != s.number { fail wrong }
+    // Files of Litestream before 0.5.1 have another format, which isn't read.
+    let flags = std.bytes.load_u16_be(b, s.at + 4)
+    let data = b[s.at + LTX_PAGE_HEADER..s.at + s.size]
+    if flags != LTX_SIZED || std.bytes.load_u32_be(data, 0).to_u64() != data.len - 4 { fail wrong }
+    let n = lz4.decompress_block_slice(data[4..data.len], mut into) ?? fail wrong
+    if n != into.len() { fail wrong }
+}
+
+/// Reads a whole file, gives each page to `each`, and fails in the end when the checksum is wrong.
+pub fn read_all<E>(b: [u8], each: (u64, [u8]) -> () from { each } fails E) -> Read fails { Failed, E } {
+    let r = read_index(b)?
+    let sum = crc64(0, b[0..LTX_HEADER])
+    let page: Vec<u8> = Vec.filled<u8>(r.header.page_size, 0)
+    for s in r.spots {
+        unpack(b, s, mut page)?
+        sum = crc64(crc64(sum, b[s.at..s.at + LTX_PAGE_HEADER + 4]), page)
+        each(s.number, page)?
+    }
+    let last = if r.spots.len() > 0 { r.spots[r.spots.len() - 1] } else { Spot { number: 0, at: LTX_HEADER, size: 0 } }
+    sum = crc64(sum, b[last.at + last.size..b.len - 8])
+    if std.bytes.load_u64_be(b, b.len - 8) != (sum | 0x8000000000000000) { fail bad("the file's checksum is wrong") }
+    r
+}
+
+/// Reads a whole file to see whether it is as it was written.
+pub fn check(b: [u8]) -> Read fails { Failed } { read_all<Failed>(b, { _, _ => () })? }

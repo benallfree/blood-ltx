@@ -1,0 +1,10 @@
+/// LTX v3 files, the format Litestream 0.5 keeps database changes in: writing, reading, checking, merging and applying.
+Package {
+    name: "ltx"
+    version: "0.1.0"
+    src: "."
+    caps: [.Fs]
+    test_caps: [.Env, .Process, .Clock, .Random, .Stdio, .Net, .Scheduler, .Tty]
+    toolchain: "0.0.25"
+    deps: [Dep { name: "lz4", source: .Blood, caps: [] }]
+}

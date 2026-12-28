@@ -1,0 +1,57 @@
+/// CRC-64/ISO, the checksum LTX files end with.
+namespace ltx
+
+/// Reflected polynomial of CRC-64/ISO.
+priv const CRC64_ISO: u64 = 0xd800_0000_0000_0000
+
+/// Tables for eight bytes per step: `n * 256 + i` moves byte `i` past `n + 1` zero bytes.
+priv const CRC64_TABLES: [u64; 2048] = crc64_tables()
+
+@overflow(wrap)
+priv fn crc64_tables() -> [u64; 2048] {
+    let out: [u64; 2048] = [0u64; 2048]
+    for i in 0u64..256 {
+        let c: u64 = i
+        for _ in 0u64..8 {
+            c = if (c & 1) != 0 { (c >> 1) ^ CRC64_ISO } else { c >> 1 }
+        }
+        out[i] = c
+    }
+    for n in 1u64..8 {
+        for i in 0u64..256 {
+            let v: u64 = out[(n - 1) * 256 + i]
+            out[n * 256 + i] = (v >> 8) ^ out[v & 0xff]
+        }
+    }
+    out
+}
+
+/// Continues a CRC-64/ISO over `data`; start from 0.
+@overflow(wrap)
+pub fn crc64(crc: u64, data: [u8]) -> u64 {
+    let c: u64 = crc ^ std.u64.MAX
+    let n: u64 = data.len()
+    let at: u64 = 0
+    while n - at >= 8 {
+        let x: u64 = c ^ std.bytes.load_u64_le(data, at)
+        c = CRC64_TABLES[1792 + (x & 0xff)]
+            ^ CRC64_TABLES[1536 + ((x >> 8) & 0xff)]
+            ^ CRC64_TABLES[1280 + ((x >> 16) & 0xff)]
+            ^ CRC64_TABLES[1024 + ((x >> 24) & 0xff)]
+            ^ CRC64_TABLES[768 + ((x >> 32) & 0xff)]
+            ^ CRC64_TABLES[512 + ((x >> 40) & 0xff)]
+            ^ CRC64_TABLES[256 + ((x >> 48) & 0xff)]
+            ^ CRC64_TABLES[x >> 56]
+        at += 8
+    }
+    while at < n {
+        c = (c >> 8) ^ CRC64_TABLES[(c ^ data[at].to_u64()) & 0xff]
+        at += 1
+    }
+    c ^ std.u64.MAX
+}
+
+test "crc64 matches the published CRC-64/ISO check value" {
+    assert crc64(0, b"123456789") == 0xb909_56c7_75a4_1001
+    assert crc64(crc64(0, b"12345678901"), b"234567") == crc64(0, b"12345678901234567")
+}

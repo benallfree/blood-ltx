@@ -1,0 +1,97 @@
+namespace ltx
+
+// The three files below were made with Go's library: a snapshot of three pages of 512 bytes, a transaction that changes
+// page 2 and adds page 4, and the two compacted.
+
+const SNAPSHOT: str = "TFRYMQAAAAIAAAIAAAAAAwAAAAAAAAABAAAAAAAAAAEAAAGLz+VoewAAAAAAAAAAAAAAAAAAACAAAAAAAAAGSAAAAAcAAAAJAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAEAAQAAAPh1AQEBAAAAAAcAeAIAAAAAAgIHADcDAwMHADgEBAQHAHkFBQAAAAAFBwA3BgYGBwA3BwcHBwA5CAgIBwB4CQAAAAAJCQcANwoKCgcAOAsLCwcAeQwMAAAAAAwHADcNDQ0HADcODg4HADkPDw8HAHgQAAAAABAQBwA3ERERBwA4EhISBwB5ExMAAAAAEwcANxQUFAcANxUVFQcAORYWFgcAeBcAAAAAFxcHADcYGBgHADgZGRkHAHkaGgAAAAAaBwA3GxsbBwA3HBwcBwA5HR0dBwB4HgAAAAAeHgcAMh8fHwcA8AUfAAAAACAgIAAAAAAgICAAAAAAIAAAAAIAAQAAAPh1AgICAAAAAAcAeAMAAAAAAwMHADcEBAQHADgFBQUHAHkGBgAAAAAGBwA3BwcHBwA3CAgIBwA5CQkJBwB4CgAAAAAKCgcANwsLCwcAOAwMDAcAeQ0NAAAAAA0HADcODg4HADcPDw8HADkQEBAHAHgRAAAAABERBwA3EhISBwA4ExMTBwB5FBQAAAAAFAcANxUVFQcANxYWFgcAORcXFwcAeBgAAAAAGBgHADcZGRkHADgaGhoHAHkbGwAAAAAbBwA3HBwcBwA3HR0dBwA5Hh4eBwB4HwAAAAAfHwcAMiAgIAcA8AUgAAAAACEhIQAAAAAhISEAAAAAIQAAAAMAAQAAAPh1AwMDAAAAAAcAeAQAAAAABAQHADcFBQUHADgGBgYHAHkHBwAAAAAHBwA3CAgIBwA3CQkJBwA5CgoKBwB4CwAAAAALCwcANwwMDAcAOA0NDQcAeQ4OAAAAAA4HADcPDw8HADcQEBAHADkREREHAHgSAAAAABISBwA3ExMTBwA4FBQUBwB5FRUAAAAAFQcANxYWFgcANxcXFwcAORgYGAcAeBkAAAAAGRkHADcaGhoHADgbGxsHAHkcHAAAAAAcBwA3HR0dBwA3Hh4eBwA5Hx8fBwB4IAAAAAAgIAcAMiEhIQcA8AUhAAAAACIiIgAAAAAiIiIAAAAAIgAAAAAAAAFkggIC5gKCAgPoBIICAAAAAAAAAAAPAAAAAAAAAACZaQbYwiL9hQ=="
+const NEXT: str = "TFRYMQAAAAIAAAIAAAAABAAAAAAAAAACAAAAAAAAAAIAAAGLz+VsYwAAAAAAAAAAAAAAAAAABmgAAAAAAAAEMAAAAAcAAAAJAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAIAAQAAAPh1FBQUAAAAAAcAeBUAAAAAFRUHADcWFhYHADgXFxcHAHkYGAAAAAAYBwA3GRkZBwA3GhoaBwA5GxsbBwB4HAAAAAAcHAcANx0dHQcAOB4eHgcAeR8fAAAAAB8HADcgICAHADchISEHADkiIiIHAHgjAAAAACMjBwA3JCQkBwA4JSUlBwB5JiYAAAAAJgcANycnJwcANygoKAcAOSkpKQcAeCoAAAAAKioHADcrKysHADgsLCwHAHktLQAAAAAtBwA3Li4uBwA3Ly8vBwA5MDAwBwB4MQAAAAAxMQcAMjIyMgcA8AUyAAAAADMzMwAAAAAzMzMAAAAAMwAAAAQAAQAAAPh1KCgoAAAAAAcAeCkAAAAAKSkHADcqKioHADgrKysHAHksLAAAAAAsBwA3LS0tBwA3Li4uBwA5Ly8vBwB4MAAAAAAwMAcANzExMQcAODIyMgcAeTMzAAAAADMHADc0NDQHADc1NTUHADk2NjYHAHg3AAAAADc3BwA3ODg4BwA4OTk5BwB5OjoAAAAAOgcANzs7OwcANzw8PAcAOT09PQcAeD4AAAAAPj4HADc/Pz8HADhAQEAHAHlBQQAAAABBBwA3QkJCBwA3Q0NDBwA5REREBwB4RQAAAABFRQcAMkZGRgcA8AVGAAAAAEdHRwAAAABHR0cAAAAARwAAAAAAAAJkggIE5gKCAgAAAAAAAAAACgAAAAAAAAAAphDOs5yzpSo="
+const BOTH: str = "TFRYMQAAAAIAAAIAAAAABAAAAAAAAAABAAAAAAAAAAIAAAGLz+VsYwAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAEAAQAAAPh1AQEBAAAAAAcAeAIAAAAAAgIHADcDAwMHADgEBAQHAHkFBQAAAAAFBwA3BgYGBwA3BwcHBwA5CAgIBwB4CQAAAAAJCQcANwoKCgcAOAsLCwcAeQwMAAAAAAwHADcNDQ0HADcODg4HADkPDw8HAHgQAAAAABAQBwA3ERERBwA4EhISBwB5ExMAAAAAEwcANxQUFAcANxUVFQcAORYWFgcAeBcAAAAAFxcHADcYGBgHADgZGRkHAHkaGgAAAAAaBwA3GxsbBwA3HBwcBwA5HR0dBwB4HgAAAAAeHgcAMh8fHwcA8AUfAAAAACAgIAAAAAAgICAAAAAAIAAAAAIAAQAAAPh1FBQUAAAAAAcAeBUAAAAAFRUHADcWFhYHADgXFxcHAHkYGAAAAAAYBwA3GRkZBwA3GhoaBwA5GxsbBwB4HAAAAAAcHAcANx0dHQcAOB4eHgcAeR8fAAAAAB8HADcgICAHADchISEHADkiIiIHAHgjAAAAACMjBwA3JCQkBwA4JSUlBwB5JiYAAAAAJgcANycnJwcANygoKAcAOSkpKQcAeCoAAAAAKioHADcrKysHADgsLCwHAHktLQAAAAAtBwA3Li4uBwA3Ly8vBwA5MDAwBwB4MQAAAAAxMQcAMjIyMgcA8AUyAAAAADMzMwAAAAAzMzMAAAAAMwAAAAMAAQAAAPh1AwMDAAAAAAcAeAQAAAAABAQHADcFBQUHADgGBgYHAHkHBwAAAAAHBwA3CAgIBwA3CQkJBwA5CgoKBwB4CwAAAAALCwcANwwMDAcAOA0NDQcAeQ4OAAAAAA4HADcPDw8HADcQEBAHADkREREHAHgSAAAAABISBwA3ExMTBwA4FBQUBwB5FRUAAAAAFQcANxYWFgcANxcXFwcAORgYGAcAeBkAAAAAGRkHADcaGhoHADgbGxsHAHkcHAAAAAAcBwA3HR0dBwA3Hh4eBwA5Hx8fBwB4IAAAAAAgIAcAMiEhIQcA8AUhAAAAACIiIgAAAAAiIiIAAAAAIgAAAAQAAQAAAPh1KCgoAAAAAAcAeCkAAAAAKSkHADcqKioHADgrKysHAHksLAAAAAAsBwA3LS0tBwA3Li4uBwA5Ly8vBwB4MAAAAAAwMAcANzExMQcAODIyMgcAeTMzAAAAADMHADc0NDQHADc1NTUHADk2NjYHAHg3AAAAADc3BwA3ODg4BwA4OTk5BwB5OjoAAAAAOgcANzs7OwcANzw8PAcAOT09PQcAeD4AAAAAPj4HADc/Pz8HADhAQEAHAHlBQQAAAABBBwA3QkJCBwA3Q0NDBwA5REREBwB4RQAAAABFRQcAMkZGRgcA8AVGAAAAAEdHRwAAAABHR0cAAAAARwAAAAAAAAFkggIC5gKCAgPoBIICBOoGggIAAAAAAAAAABQAAAAAAAAAAOWplFlV4oSD"
+
+priv fn made(text: str) -> Vec<u8> { std.enc.base64_decode_vec(std.bytes.of_str(text), .Standard) ?? [] }
+
+/// The page of the program that made the files.
+priv fn page(seed: u64) -> Vec<u8> {
+    let b: Vec<u8> = []
+    for i in 0..512 { b.push(if i % 7 < 3 { ((seed + i / 16) & 255).to_u8() } else { 0 }) }
+    b
+}
+
+priv fn pages_of(b: Vec<u8>) -> (Read, Map<u64, Vec<u8>>) fails { Failed } {
+    let out: Map<u64, Vec<u8>> = Map.new()
+    let r = read_all<Failed>(b, { n, p => {
+        let v: Vec<u8> = []
+        v.push_bytes(p)
+        out.insert(n, v)
+    } })?
+    (r, out)
+}
+
+test "files of Go's library are read" {
+    let (r, pages) = pages_of(made(SNAPSHOT))?
+    assert r.header.min_txid == 1 && r.header.max_txid == 1 && r.header.commit == 3 && r.header.page_size == 512 && r.header.time_ms == 1700000000123
+    assert r.header.wal_offset == 32 && r.header.wal_size == 1608 && r.header.salt1 == 7 && r.header.salt2 == 9
+    assert pages.len() == 3 && pages.get(1)? == page(1) && pages.get(2)? == page(2) && pages.get(3)? == page(3)
+    let (n, more) = pages_of(made(NEXT))?
+    assert n.header.min_txid == 2 && n.header.commit == 4 && more.len() == 2 && more.get(2)? == page(20) && more.get(4)? == page(40)
+    let (b, all) = pages_of(made(BOTH))?
+    assert b.header.min_txid == 1 && b.header.max_txid == 2 && b.header.time_ms == 1700000001123 && b.header.wal_offset == 0 && all.len() == 4 && all.get(2)? == page(20) && all.get(3)? == page(3)
+}
+
+test "a written file is read again" {
+    provide { std.sys.Host } {
+        let temp = std.test.TempDir.with_prefix("ltx-")?
+        defer std.test.TempDir.close_quiet(move temp)
+        let dir = temp.path().clone()
+        let f = std.sys.Fs.open("$dir/1", .Truncate)?
+        defer { std.sys.close_quiet(move f) }
+        let w = Encoder.new(Header { page_size: 512, commit: 4, min_txid: 2, max_txid: 2, time_ms: 1700000001123, wal_offset: 1640, wal_size: 1072, salt1: 7, salt2: 9 })
+        w.page(f, 2, page(20))?
+        w.page(f, 4, page(40))?
+        let _ = w.finish(f)?
+        let b = std.sys.Fs.read("$dir/1")?
+        // Everything but the compressed data is as in Go's file.
+        assert b.view_of()[0..LTX_HEADER] == made(NEXT).view_of()[0..LTX_HEADER]
+        let (r, pages) = pages_of(b)?
+        assert r.header == Header.decode(made(NEXT), "next")? && pages.get(2)? == page(20) && pages.get(4)? == page(40)
+    }
+}
+
+test "a damaged file is refused" {
+    let whole = made(SNAPSHOT)
+    for n in 0..whole.len() { assert (try check(whole.view_of()[0..n])) is .Err(_) }
+    for i in 0..whole.len() {
+        let b = whole.clone()
+        b[i] = b[i] ^ 16
+        assert (try check(b)) is .Err(_)
+    }
+}
+
+test "names" {
+    assert file_name(1, 255) == "0000000000000001-00000000000000ff.ltx"
+    assert parse_name("0000000000000001-00000000000000ff.ltx") is .Some((1, 255))
+    for bad in ["0000000000000001-00000000000000FF.ltx", "0000000000000001-00000000000000ff.ltx.tmp", "x", "0000000000000001_00000000000000ff.ltx"] { assert parse_name(bad) is .None }
+}
+
+test "files are compacted and applied to a database" {
+    provide { std.sys.Host } {
+        let temp = std.test.TempDir.with_prefix("ltx-")?
+        defer std.test.TempDir.close_quiet(move temp)
+        let dir = temp.path().clone()
+        std.sys.Fs.write("$dir/1", made(SNAPSHOT))?
+        std.sys.Fs.write("$dir/2", made(NEXT))?
+        let h = compact(["$dir/1", "$dir/2"], "$dir/both")?
+        let (b, all) = pages_of(std.sys.Fs.read("$dir/both")?)?
+        let (g, wanted) = pages_of(made(BOTH))?
+        assert h == b.header && b.header == g.header && all.len() == 4
+        for n in wanted.keys_view() { assert all.get(n)? == wanted.get(n)? }
+        assert (try { let _ = compact(["$dir/2", "$dir/1"], "$dir/no")? } catch { Failed { .. } => { std.sys.Fs.write("$dir/refused", [])? }, std.sys.IoError { .. } => {} }) == ()
+        assert std.sys.Fs.exists("$dir/refused")?
+        let f = std.sys.Fs.open("$dir/db", .ReadWriteCreateTrunc)?
+        defer { std.sys.close_quiet(move f) }
+        let _ = apply("$dir/1", f)?
+        let _ = apply("$dir/2", f)?
+        let db: Vec<u8> = []
+        for i in [1u64, 20, 3, 40] { db.push_bytes(page(i)) }
+        assert std.sys.Fs.read("$dir/db")? == db
+    }
+}
